@@ -1,0 +1,37 @@
+# LiteLLM gateway config (step 1: retries + fallback)
+#
+# Apps only ask for `model_name`. Everything under `litellm_params` is hidden from them.
+
+model_list:
+  # Primary: what App A gets when things are healthy.
+  - model_name: chat-default
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+      # Normally the real OpenAI URL. Point it at a dead address to simulate an outage.
+      api_base: os.environ/PRIMARY_API_BASE
+
+  # Backup: only used when the primary fails. Apps never call it directly.
+  # A different provider (Google), so an OpenAI outage doesn't take it down too.
+  - model_name: chat-backup
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite   # "gemini/" = Google AI Studio (API key). No prefix = Vertex AI (GCP credentials)
+      api_key: os.environ/GEMINI_API_KEY
+
+litellm_settings:
+  num_retries: 2        # retry the SAME model up to 2 times on errors that might be temporary
+  request_timeout: 30   # seconds; a hung provider counts as a failure instead of blocking forever
+  fallbacks:            # if chat-default still fails after retries, try chat-backup
+    - chat-default: ["chat-backup"]
+  allowed_fails: 3      # after 3 failures in a minute, stop sending traffic to that deployment...
+  cooldown_time: 60     # ...for 60 seconds (this is the gateway's circuit breaker)
+
+  # Observability: after each request, send a record to Langfuse in the background.
+  # Runs AFTER the response is returned, so a Langfuse outage shouldn't block requests.
+  success_callback: ["langfuse"]
+  failure_callback: ["langfuse"]   # failures matter most: outages, budget blocks, bad keys
+  # Governance switch: true = send only metadata (tokens, cost, latency), never prompt or response text.
+  turn_off_message_logging: false
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

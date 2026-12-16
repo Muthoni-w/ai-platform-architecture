@@ -1,0 +1,109 @@
+# Prompt release gate: runs on every pull request that could change LLM behaviour.
+#
+# It starts a throwaway copy of the platform (gateway + Postgres) inside the CI machine,
+# creates a CI-only team and key on it, runs scripts/ci_gate.py, and throws it all away.
+#
+# Required repository secrets (Settings > Secrets and variables > Actions):
+#   OPENAI_API_KEY, GEMINI_API_KEY, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL
+
+name: prompt-gate
+
+on:
+  pull_request:
+    paths:
+      - "prompts/**"
+      - "evals/**"
+      - "gateway/config.yaml"
+      - "scripts/gate.py"
+      - "scripts/ci_gate.py"
+      - ".github/workflows/prompt-gate.yml"
+
+permissions:
+  contents: read   # the job only reads code; it can't push or change anything
+
+concurrency:       # a new push to the same PR cancels the old run (saves money)
+  group: prompt-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history: ci_gate.py compares against the base branch
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install tools
+        run: |
+          pip install -r app_b/requirements.txt -r scripts/requirements.txt
+          npm ci
+
+      # Provider keys come from GitHub secrets. Everything else is generated fresh per run:
+      # this gateway lives for a few minutes and nobody else ever talks to it.
+      - name: Write .env
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
+        run: |
+          for v in OPENAI_API_KEY LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_BASE_URL; do
+            [ -n "${!v}" ] || { echo "Missing repository secret: $v"; exit 1; }
+          done
+          {
+            echo "OPENAI_API_KEY=$OPENAI_API_KEY"
+            echo "GEMINI_API_KEY=$GEMINI_API_KEY"
+            echo "LANGFUSE_PUBLIC_KEY=$LANGFUSE_PUBLIC_KEY"
+            echo "LANGFUSE_SECRET_KEY=$LANGFUSE_SECRET_KEY"
+            echo "LANGFUSE_BASE_URL=$LANGFUSE_BASE_URL"
+            echo "LITELLM_MASTER_KEY=sk-$(openssl rand -hex 24)"
+            echo "LITELLM_SALT_KEY=sk-$(openssl rand -hex 24)"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
+            echo "PRIMARY_API_BASE=https://api.openai.com/v1"
+            echo "GATEWAY_URL=http://localhost:4000"
+            echo "PROMPTFOO_DISABLE_TELEMETRY=1"
+            echo "PROMPTFOO_DISABLE_UPDATE=1"
+          } > .env
+
+      - name: Start gateway
+        run: |
+          docker compose up -d
+          for i in $(seq 1 90); do
+            curl -sf localhost:4000/health/liveliness >/dev/null && echo "gateway up" && exit 0
+            sleep 2
+          done
+          echo "gateway did not start"; docker compose logs litellm | tail -50; exit 1
+
+      # A CI-only tenant: its own key and a small budget, so a runaway eval can't cost much.
+      - name: Create CI key
+        run: |
+          python scripts/tenants.py create-team ci-evals --models chat-default --budget 1 --rpm 60
+          key=$(python scripts/tenants.py new-key ci-evals | tail -1)
+          echo "::add-mask::$key"
+          echo "EVAL_KEY=$key" >> .env
+
+      - name: Run gate
+        run: python scripts/ci_gate.py --base origin/${{ github.base_ref }}
+
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: evals/*/report.html
+          if-no-files-found: ignore
+
+      - name: Gateway logs on failure
+        if: failure()
+        run: docker compose logs litellm | tail -100

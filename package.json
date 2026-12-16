@@ -1,0 +1,8 @@
+{
+  "name": "ai-platform-architecture",
+  "private": true,
+  "description": "Tooling only: pins the Promptfoo version so local runs and CI use the same one.",
+  "devDependencies": {
+    "promptfoo": "0.128.0"
+  }
+}

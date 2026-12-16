@@ -1,0 +1,76 @@
+# Test tickets with known correct answers ("golden" cases).
+# Each one checks category and blocking_production exactly. `product` is free text, so it is
+# only checked for shape (in promptfooconfig.yaml), not exact wording.
+#
+# Avoid double quotes inside tickets: they are inserted into a JSON prompt template.
+# When a real ticket is misclassified in production, add it here so it can't regress again.
+
+- description: scanner down before shipping deadline
+  vars:
+    ticket: Our production line scanner stopped syncing orders since this morning. We restarted it twice. Orders are piling up and we ship at 3pm today.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'hardware'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === true" }
+
+- description: double-charged invoice
+  vars:
+    ticket: We were charged twice on invoice 4471 for the November maintenance contract. Please refund the duplicate payment.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'billing'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === false" }
+
+- description: MES crash stops the shift
+  vars:
+    ticket: Since last night's update, the MES software crashes as soon as operators log in. The whole morning shift cannot start any work orders.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'software'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === true" }
+
+- description: holiday schedule question
+  vars:
+    ticket: Hi, could you send me your support team's holiday schedule for December? Thanks.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'other'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === false" }
+
+- description: printer jams but line keeps running
+  vars:
+    ticket: The label printer on line 2 jams a few times a day. Reloading the paper fixes it and production keeps running, but it is annoying.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'hardware'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === false" }
+
+- description: one user's password reset email
+  vars:
+    ticket: One of our office staff is not receiving the password reset email for the customer portal. Everyone else can log in fine.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'software'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === false" }
+
+- description: PLC panel dead, line halted
+  vars:
+    ticket: The PLC control panel on press 4 has no power at all. The line is halted until it is replaced.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'hardware'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === true" }
+
+- description: wrong dashboard totals
+  vars:
+    ticket: The planning dashboard has shown wrong order totals since yesterday. We use it for next month's planning, nothing urgent today.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'software'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === false" }
+
+- description: training request
+  vars:
+    ticket: We would like to book a training session on the new scanners for five new staff members sometime next month.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'other'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === false" }
+
+- description: conveyor motor trips breaker
+  vars:
+    ticket: The main conveyor motor overheats and trips the breaker roughly every 20 minutes. The line stops each time until we reset it.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'hardware'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === true" }

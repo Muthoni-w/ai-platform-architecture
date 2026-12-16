@@ -1,0 +1,10 @@
+[
+  {
+    "role": "system",
+    "content": "Extract fields from a customer support ticket. Reply with JSON only, with keys: \"product\" (string), \"category\" (one of: hardware, software, billing, other), \"blocking_production\" (true or false)."
+  },
+  {
+    "role": "user",
+    "content": "{{ticket}}"
+  }
+]

@@ -1,0 +1,40 @@
+# App B evaluation: does a prompt version extract the right fields from known tickets?
+#
+# Run from the project folder:
+#   npx promptfoo eval -c evals/app_b/promptfooconfig.yaml --env-file .env --no-cache --repeat 3 -o evals/app_b/report.html
+#   then open evals/app_b/report.html, or run `npx promptfoo view` for the interactive viewer
+#
+# --repeat 3: LLM output varies between runs, so one lucky pass proves little.
+
+description: App B ticket field extraction
+
+# Every prompt version: the SAME files App B loads at runtime.
+# scripts/gate.py narrows this to candidate vs production with --filter-prompts.
+prompts:
+  - file://../../prompts/app_b/versions/*.json
+
+# Evals go through the gateway like any app, with their own key (team ci-evals),
+# so their spend is budgeted and attributed separately from App B's.
+providers:
+  - id: openai:chat:chat-default
+    label: gateway/chat-default
+    config:
+      apiBaseUrl: http://localhost:4000
+      apiKeyEnvar: EVAL_KEY
+      response_format:
+        type: json_object   # same request settings as App B
+
+# Checks applied to EVERY test: the output must have the shape App B's code needs.
+defaultTest:
+  assert:
+    - type: is-json
+      value:
+        type: object
+        required: [product, category, blocking_production]
+        properties:
+          product: { type: string, minLength: 1 }
+          category: { enum: [hardware, software, billing, other] }
+          blocking_production: { type: boolean }
+
+# Per-test checks: the right answers for each ticket.
+tests: file://tickets.yaml

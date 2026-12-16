@@ -1,0 +1,3 @@
+openai
+python-dotenv
+langfuse>=4,<5   # same major version as the gateway's Langfuse SDK
