@@ -1,12 +1,15 @@
 {
-  "production": "v3",
-  "previous": "v1",
-  "promoted_at": "2026-12-16T07:26:39+00:00",
+  "production": "v6",
+  "previous": "v3",
+  "promoted_at": "2026-12-16T09:25:36+00:00",
   "evidence": {
-    "pass_rate": 1.0,
-    "runs": 30,
+    "pass_rate": 0.974,
+    "runs": 39,
     "threshold": 0.9,
-    "baseline": "v1",
-    "regressions": []
+    "baseline": "v3",
+    "regressions": [],
+    "cost_per_request_usd": 4.486e-05,
+    "projected_monthly_usd": 2.24,
+    "cost_change_vs_baseline": 0.15
   }
 }
