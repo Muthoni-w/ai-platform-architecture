@@ -5,9 +5,15 @@
   python scripts/gate.py app_b --rollback      put the previous version back (no eval: speed matters)
   python scripts/gate.py app_b --status        show what's in production
 
-The gate PASSES only if both hold:
+The gate PASSES only if all hold:
   1. candidate pass rate >= threshold (default 90%), counting every repeated run
   2. no regressions: no test that production passes (majority of runs) and the candidate fails
+  3. cost (if prompts/<app>/policy.json exists):
+       HARD LIMIT: average cost per request x expected_monthly_requests <= max_monthly_cost_usd
+       WARNING:    cost per request up more than warn_cost_increase vs production (passes, but flagged)
+     The relative check warns and the absolute one blocks: a relative limit alone lets cost creep
+     up release after release (+19%, +19%, +19%...), each step "acceptable".
+     Prices come from the gateway (/model/info), so if the alias moves to a pricier model, the gate sees it.
 
 Exit code 0 = passed, 1 = blocked. That exit code is what CI uses later.
 """
@@ -22,7 +28,11 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+import httpx
+from dotenv import load_dotenv
+
 ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
 
 
 def release_file(app: str) -> Path:
@@ -73,6 +83,59 @@ def version_of(row: dict) -> str:
     return m.group(1) if m else raw
 
 
+def model_prices(alias: str = "chat-default") -> tuple[float, float]:
+    """(input, output) USD per token for an alias, as the gateway prices it."""
+    base = os.environ["GATEWAY_URL"].rstrip("/").removesuffix("/v1")
+    r = httpx.get(f"{base}/model/info", headers={"Authorization": f"Bearer {os.environ['EVAL_KEY']}"}, timeout=10)
+    r.raise_for_status()
+    for m in r.json()["data"]:
+        info = m.get("model_info") or {}
+        if m["model_name"] == alias and info.get("input_cost_per_token") is not None:
+            return info["input_cost_per_token"], info["output_cost_per_token"]
+    raise SystemExit(f"Gateway has no price for {alias}: BLOCKED (can't check cost)")
+
+
+def cost_check(app: str, rows: list[dict], candidate: str, production: str) -> tuple[bool, dict]:
+    policy_file = ROOT / "prompts" / app / "policy.json"
+    if not policy_file.exists():
+        print("\nCost: no policy.json for this app, not checked")
+        return True, {}
+    policy = json.loads(policy_file.read_text(encoding="utf-8"))
+    p_in, p_out = model_prices()
+
+    # Average cost per request per version, from the tokens each call actually used.
+    sums: dict = defaultdict(lambda: [0.0, 0])
+    for r in rows:
+        t = r.get("tokenUsage") or {}
+        if t.get("total"):  # an API error has no tokens; it doesn't tell us the price of a request
+            s = sums[version_of(r)]
+            s[0] += t.get("prompt", 0) * p_in + t.get("completion", 0) * p_out
+            s[1] += 1
+    per_req = {v: c / n for v, (c, n) in sums.items()}
+    if candidate not in per_req:
+        print("\nCost: no successful calls to measure: BLOCKED (fail closed)")
+        return False, {}
+
+    monthly = per_req[candidate] * policy["expected_monthly_requests"]
+    limit = policy["max_monthly_cost_usd"]
+    ok = monthly <= limit
+    print(f"\nCost {candidate}: ${per_req[candidate]:.7f}/request -> ${monthly:.2f}/month "
+          f"at {policy['expected_monthly_requests']:,} requests (limit ${limit:.2f})  {'OK' if ok else 'FAIL'}")
+
+    change = None
+    if candidate != production and per_req.get(production):
+        change = per_req[candidate] / per_req[production] - 1
+        flag = change > policy["warn_cost_increase"]
+        print(f"Cost vs production {production}: {change:+.0%}  "
+              + (f"WARNING: above +{policy['warn_cost_increase']:.0%}" if flag else "OK"))
+        if flag:  # a GitHub annotation in CI; plain text locally
+            print(f"::warning title=Cost increase ({app})::{candidate} costs {change:+.0%} per request vs {production} "
+                  f"(${monthly:.2f}/month projected)."
+                  + (" Within the hard limit, but someone should agree to this." if ok else ""))
+    return ok, {"cost_per_request_usd": round(per_req[candidate], 8), "projected_monthly_usd": round(monthly, 2),
+                "cost_change_vs_baseline": None if change is None else round(change, 3)}
+
+
 def gate(app: str, candidate: str, threshold: float, repeat: int, baseline: str | None = None) -> tuple[bool, dict]:
     # Baseline = what's in production now. Locally that's release.json; in CI the PR has
     # already changed release.json, so CI passes the main branch's version explicitly.
@@ -115,10 +178,11 @@ def gate(app: str, candidate: str, threshold: float, repeat: int, baseline: str 
     ok_regress = not regressions
     print(f"\nCandidate {candidate}: {passed}/{total} = {rate:.0%}  (threshold {threshold:.0%})  {'OK' if ok_rate else 'FAIL'}")
     print(f"Regressions vs production {production}: {len(regressions)}  {'OK' if ok_regress else 'FAIL: ' + ', '.join(regressions)}")
-    ok = ok_rate and ok_regress
+    ok_cost, cost_evidence = cost_check(app, rows, candidate, production)
+    ok = ok_rate and ok_regress and ok_cost
     print(f"\nGATE: {'PASSED' if ok else 'BLOCKED'}")
     evidence = {"pass_rate": round(rate, 3), "runs": total, "threshold": threshold,
-                "baseline": production, "regressions": regressions}
+                "baseline": production, "regressions": regressions, **cost_evidence}
     return ok, evidence
 
 
