@@ -1,4 +1,4 @@
-# LiteLLM gateway config (step 1: retries + fallback)
+# LiteLLM gateway config: retries, fallback, circuit breaker, tracing
 #
 # Apps only ask for `model_name`. Everything under `litellm_params` is hidden from them.
 
@@ -10,6 +10,9 @@ model_list:
       api_key: os.environ/OPENAI_API_KEY
       # Normally the real OpenAI URL. Point it at a dead address to simulate an outage.
       api_base: os.environ/PRIMARY_API_BASE
+      # Our calls normally finish in 1-3 s. Give up after 10 s so a hanging provider
+      # costs a user 10 s, not 70 s. Trade-off: a legitimately long answer would be cut off.
+      timeout: 10
 
   # Backup: only used when the primary fails. Apps never call it directly.
   # A different provider (Google), so an OpenAI outage doesn't take it down too.
@@ -23,8 +26,6 @@ litellm_settings:
   request_timeout: 30   # seconds; a hung provider counts as a failure instead of blocking forever
   fallbacks:            # if chat-default still fails after retries, try chat-backup
     - chat-default: ["chat-backup"]
-  allowed_fails: 3      # after 3 failures in a minute, stop sending traffic to that deployment...
-  cooldown_time: 60     # ...for 60 seconds (this is the gateway's circuit breaker)
 
   # Observability: after each request, send a record to Langfuse in the background.
   # Runs AFTER the response is returned, so a Langfuse outage shouldn't block requests.
@@ -32,6 +33,20 @@ litellm_settings:
   failure_callback: ["langfuse"]   # failures matter most: outages, budget blocks, bad keys
   # Governance switch: true = send only metadata (tokens, cost, latency), never prompt or response text.
   turn_off_message_logging: false
+
+# Learned in incident drill 1 (OpenAI outage): one retry count for every error
+# made a hanging provider cost 70 s per request, and the circuit breaker never tripped.
+router_settings:
+  retry_policy:                     # retries per error type, instead of one number for all
+    TimeoutErrorRetries: 0          # a provider that hung once will likely hang again: go to fallback
+    InternalServerErrorRetries: 1   # connection refused / 5xx: one more try
+    RateLimitErrorRetries: 2        # 429s usually clear quickly
+  # Circuit breaker. LiteLLM won't cool down the ONLY deployment in a group unless the
+  # policy names the error type explicitly (a generic allowed_fails was silently ignored).
+  allowed_fails_policy:
+    TimeoutErrorAllowedFails: 2
+    InternalServerErrorAllowedFails: 3
+  cooldown_time: 60                 # skip the broken deployment for 60 s, then try it again
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
