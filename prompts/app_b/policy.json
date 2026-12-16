@@ -1,0 +1,5 @@
+{
+  "expected_monthly_requests": 50000,
+  "max_monthly_cost_usd": 3.00,
+  "warn_cost_increase": 0.20
+}
