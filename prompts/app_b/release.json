@@ -1,8 +1,12 @@
 {
-  "production": "v1",
-  "previous": null,
-  "promoted_at": "2026-12-16T07:01:16+00:00",
+  "production": "v3",
+  "previous": "v1",
+  "promoted_at": "2026-12-16T07:26:39+00:00",
   "evidence": {
-    "rolled_back_from": "v3"
+    "pass_rate": 1.0,
+    "runs": 30,
+    "threshold": 0.9,
+    "baseline": "v1",
+    "regressions": []
   }
 }
