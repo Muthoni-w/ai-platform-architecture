@@ -74,3 +74,28 @@
   assert:
     - { type: javascript, value: "JSON.parse(output).category === 'hardware'" }
     - { type: javascript, value: "JSON.parse(output).blocking_production === true" }
+
+# --- Added after drill 003 (2026-12-16): borderline cases seen in production. ---
+# Something is broken but work continues (a workaround exists). Not blocking production.
+# The original ten were all clear-cut, so a prompt that over-flagged (v5) scored 100%.
+
+- description: "portal upload fails, small files work"
+  vars:
+    ticket: The supplier portal times out when I upload a CSV larger than 5MB. Small files work.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'software'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === false" }
+
+- description: "charger broken, spare forklift in use"
+  vars:
+    ticket: Forklift battery charger shows error E4 and won't charge. We have a spare forklift for now.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'hardware'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === false" }
+
+- description: "tablet app keeps logging out"
+  vars:
+    ticket: The tablet app logs me out every few minutes on the warehouse floor.
+  assert:
+    - { type: javascript, value: "JSON.parse(output).category === 'software'" }
+    - { type: javascript, value: "JSON.parse(output).blocking_production === false" }
